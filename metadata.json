@@ -1,0 +1,6 @@
+{
+  "name": "BusGo – Smart Bus Booking System",
+  "description": "Multilingual, voice-assisted smart bus booking platform with live seat selection, sandbox UPI/QR payments, digital QR tickets, simulated route tracking, and admin dashboard.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
