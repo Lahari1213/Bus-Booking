@@ -5,11 +5,13 @@ import { getBusBrand } from '../data/branding';
 import { DEFAULT_OFFERS, isOfferActiveToday } from '../data/offers';
 import { BusBrandLogo } from './BusBrandVisual';
 import { getDict } from '../i18n';
+import { safeFetchJson } from '../utils/api';
 import {
   cancelBookingInFirestore,
   fetchUserBookings,
   fetchUserCancellations,
   fetchUserPayments,
+  loadLocalDemoBookings,
 } from '../lib/store';
 import type {
   BookingRecord,
@@ -56,11 +58,14 @@ export function MyBookings({
     setLoading(true);
     try {
       const [b, p, c] = await Promise.all([
-        fetchUserBookings(user.uid),
-        fetchUserPayments(user.uid),
-        fetchUserCancellations(user.uid),
+        fetchUserBookings(user.uid).catch(() => [] as BookingRecord[]),
+        fetchUserPayments(user.uid).catch(() => [] as PaymentHistoryItem[]),
+        fetchUserCancellations(user.uid).catch(() => [] as CancellationItem[]),
       ]);
-      setBookings(b);
+      const localDemos = loadLocalDemoBookings(user.uid);
+      const seen = new Set(b.map((item) => item.bookingId));
+      const merged = [...b, ...localDemos.filter((d) => !seen.has(d.bookingId))];
+      setBookings(merged);
       setPayments(p);
       setCancellations(c);
     } finally {
@@ -112,7 +117,7 @@ export function MyBookings({
     try {
       const { pct, amount } = estimateRefund(cancelTarget);
       // Initiate server refund request (strictly stays processing until gateway confirms)
-      await fetch('/api/payments/refund', {
+      await safeFetchJson('/api/payments/refund', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -120,7 +125,7 @@ export function MyBookings({
           refundAmount: amount,
           originalAmount: cancelTarget.totalAmount,
         }),
-      }).catch(() => {});
+      });
 
       await cancelBookingInFirestore({
         booking: cancelTarget,

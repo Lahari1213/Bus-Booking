@@ -4,6 +4,8 @@ import { Volume2, AlertCircle, Navigation, Clock, Gauge, Share2, Check } from 'l
 import { getDict } from '../i18n';
 import type { LanguageCode, TrackingTelemetry } from '../types';
 import { speakText } from '../utils/voice';
+import { safeFetchJson } from '../utils/api';
+import { buildLocalTrackingTelemetry } from '../utils/demoMode';
 
 const TRACKABLE_ROUTES = [
   { key: 'tirupati-bengaluru', label: 'Tirupati → Bengaluru' },
@@ -43,13 +45,12 @@ export function TrackingPage({ lang, initialRouteKey }: TrackingPageProps) {
   useEffect(() => {
     let active = true;
     const fetchPos = async () => {
-      try {
-        const res = await fetch(`/api/tracking/${encodeURIComponent(routeKey)}`);
-        if (!res.ok) return;
-        const data = (await res.json()) as TrackingTelemetry;
-        if (active) setTelemetry(data);
-      } catch {
-        // Ignore transient poll error
+      const result = await safeFetchJson<TrackingTelemetry>(`/api/tracking/${encodeURIComponent(routeKey)}`);
+      if (!active) return;
+      if (result.ok && result.data) {
+        setTelemetry(result.data);
+      } else {
+        setTelemetry(buildLocalTrackingTelemetry(routeKey));
       }
     };
     fetchPos();

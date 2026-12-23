@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import {
   ArrowLeft,
   Star,
@@ -47,8 +47,20 @@ export function SearchResults({
   onSelectBus,
 }: SearchResultsProps) {
   const t = getDict(lang);
-  const [acFilter, setAcFilter] = useState<'all' | 'ac' | 'non-ac'>('all');
-  const [layoutFilter, setLayoutFilter] = useState<'all' | 'sleeper' | 'seater' | 'semi-sleeper'>('all');
+  const [acFilter, setAcFilter] = useState<'all' | 'ac' | 'non-ac'>(() =>
+    searchQuery.preferences?.includes('ac') ? 'ac' : 'all'
+  );
+  const [layoutFilter, setLayoutFilter] = useState<'all' | 'sleeper' | 'seater' | 'semi-sleeper'>(() =>
+    searchQuery.preferences?.includes('sleeper')
+      ? 'sleeper'
+      : searchQuery.preferences?.includes('seater')
+      ? 'seater'
+      : 'all'
+  );
+  const [luxuryOnly, setLuxuryOnly] = useState(() => Boolean(searchQuery.preferences?.includes('luxury')));
+  const [womenFriendlyOnly, setWomenFriendlyOnly] = useState(() =>
+    Boolean(searchQuery.preferences?.includes('women-friendly'))
+  );
   const [timeSlot, setTimeSlot] = useState<'all' | 'morning' | 'afternoon' | 'evening' | 'night'>('all');
   const [minRating, setMinRating] = useState(0);
   const [maxPrice, setMaxPrice] = useState(2000);
@@ -57,6 +69,14 @@ export function SearchResults({
   const [sortBy, setSortBy] = useState<'price' | 'duration' | 'departure' | 'arrival' | 'rating' | 'seats'>('price');
   const [detailsBus, setDetailsBus] = useState<BusItem | null>(null);
   const [brokenPhoto, setBrokenPhoto] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    const prefs = searchQuery.preferences || [];
+    setAcFilter(prefs.includes('ac') ? 'ac' : 'all');
+    setLayoutFilter(prefs.includes('sleeper') ? 'sleeper' : prefs.includes('seater') ? 'seater' : 'all');
+    setLuxuryOnly(prefs.includes('luxury'));
+    setWomenFriendlyOnly(prefs.includes('women-friendly'));
+  }, [searchQuery.from, searchQuery.to, searchQuery.date, searchQuery.preferences]);
 
   const routeBuses = useMemo(
     () =>
@@ -104,6 +124,17 @@ export function SearchResults({
       if (b.rating < minRating) return false;
       if (operatorFilter !== 'all' && b.operatorName !== operatorFilter) return false;
       if (eligibleOnly && (busOffersMap.get(b.id)?.length || 0) === 0) return false;
+      if (luxuryOnly) {
+        const isLux =
+          b.isAC &&
+          (/volvo|multi-axle|executive|prime|benz|scania/i.test(b.busType) || b.price >= 700);
+        if (!isLux) return false;
+      }
+      if (womenFriendlyOnly) {
+        const isWomenFriendly =
+          b.isAC && (b.layoutType === 'sleeper' || b.layoutType === 'semi-sleeper') && b.rating >= 4.4;
+        if (!isWomenFriendly) return false;
+      }
       if (timeSlot !== 'all') {
         const h = depHour(b.departureTime);
         if (timeSlot === 'morning' && !(h >= 5 && h < 12)) return false;
@@ -121,11 +152,13 @@ export function SearchResults({
       if (sortBy === 'seats') return b.totalSeats - a.totalSeats;
       return b.rating - a.rating;
     });
-  }, [routeBuses, acFilter, layoutFilter, maxPrice, minRating, operatorFilter, eligibleOnly, timeSlot, sortBy, busOffersMap]);
+  }, [routeBuses, acFilter, layoutFilter, luxuryOnly, womenFriendlyOnly, maxPrice, minRating, operatorFilter, eligibleOnly, timeSlot, sortBy, busOffersMap]);
 
   const resetFilters = () => {
     setAcFilter('all');
     setLayoutFilter('all');
+    setLuxuryOnly(false);
+    setWomenFriendlyOnly(false);
     setTimeSlot('all');
     setMinRating(0);
     setMaxPrice(2000);
@@ -233,6 +266,34 @@ export function SearchResults({
                     : t.search.semiSleeper}
                 </button>
               ))}
+            </div>
+          </div>
+
+          <div>
+            <div className="text-xs font-semibold text-slate-600 dark:text-slate-400 mb-2">Travel Preferences</div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setLuxuryOnly((v) => !v)}
+                className={`py-1.5 px-2.5 text-xs font-medium rounded-lg border transition-colors ${
+                  luxuryOnly
+                    ? 'border-[#1b5ff5] bg-blue-50 dark:bg-blue-950/40 text-[#1b5ff5] dark:text-blue-300'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                Luxury Coaches
+              </button>
+              <button
+                type="button"
+                onClick={() => setWomenFriendlyOnly((v) => !v)}
+                className={`py-1.5 px-2.5 text-xs font-medium rounded-lg border transition-colors ${
+                  womenFriendlyOnly
+                    ? 'border-[#1b5ff5] bg-blue-50 dark:bg-blue-950/40 text-[#1b5ff5] dark:text-blue-300'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                Women-Friendly
+              </button>
             </div>
           </div>
 

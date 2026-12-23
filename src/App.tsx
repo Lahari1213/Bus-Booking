@@ -66,10 +66,11 @@ export default function App() {
   const [buses, setBuses] = useState<BusItem[]>(INITIAL_BUSES);
   const [offers, setOffers] = useState<BusOffer[]>(DEFAULT_OFFERS);
   const [searchQuery, setSearchQuery] = useState<SearchQuery>({
-    from: 'Tirupati',
-    to: 'Bengaluru',
+    from: '',
+    to: '',
     date: defaultDate(),
     passengers: 1,
+    preferences: [],
   });
   const [recentSearches, setRecentSearches] = useState<{ from: string; to: string; date: string }[]>(() =>
     readStored('busgo_recent', [])
@@ -86,8 +87,24 @@ export default function App() {
     droppingPoint: string;
     totalAmount: number;
   } | null>(null);
-  const [activeTicket, setActiveTicket] = useState<BookingRecord | null>(null);
+  const [activeTicket, setActiveTicket] = useState<BookingRecord | null>(() => {
+    try {
+      const raw = sessionStorage.getItem('busgo_active_ticket');
+      return raw ? (JSON.parse(raw) as BookingRecord) : null;
+    } catch {
+      return null;
+    }
+  });
   const [trackRouteKey, setTrackRouteKey] = useState('tirupati-bengaluru');
+
+  useEffect(() => {
+    if (!activeTicket) return;
+    try {
+      sessionStorage.setItem('busgo_active_ticket', JSON.stringify(activeTicket));
+    } catch {
+      // Ignore storage error
+    }
+  }, [activeTicket]);
 
   // Sync theme & large text classes to <html>
   useEffect(() => {
@@ -277,8 +294,10 @@ export default function App() {
               recentSearches={recentSearches}
               favouriteRoutes={favouriteRoutes}
               offers={offers}
+              buses={buses}
               onToggleFavourite={handleToggleFavourite}
               onSearch={handleSearch}
+              onNavigate={navigate}
             />
           )}
 
@@ -296,53 +315,113 @@ export default function App() {
             />
           )}
 
-          {view === 'seats' && selectedBus && (
-            <SeatSelection
-              lang={lang}
-              bus={selectedBus}
-              searchQuery={searchQuery}
-              defaultName={user?.displayName || ''}
-              defaultPhone={user?.phone || ''}
-              onBack={() => navigate('search')}
-              onContinueToPayment={(payload) => {
-                setCheckoutData(payload);
-                navigate('checkout');
-              }}
-            />
-          )}
+          {view === 'seats' &&
+            (selectedBus ? (
+              <SeatSelection
+                lang={lang}
+                bus={selectedBus}
+                searchQuery={searchQuery}
+                defaultName={user?.displayName || ''}
+                defaultPhone={user?.phone || ''}
+                onBack={() => navigate('search')}
+                onContinueToPayment={(payload) => {
+                  setCheckoutData(payload);
+                  navigate('checkout');
+                }}
+              />
+            ) : (
+              <div className="max-w-lg mx-auto px-4 py-16 text-center space-y-4">
+                <h2 className="font-display font-bold text-xl text-[#0e1c36] dark:text-white">
+                  Please select a bus first
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => navigate('home')}
+                  className="px-5 py-2.5 rounded-xl bg-[#1b5ff5] hover:bg-[#144ad0] text-white text-sm font-semibold"
+                >
+                  Search Buses
+                </button>
+              </div>
+            ))}
 
-          {view === 'checkout' && selectedBus && checkoutData && (
-            <PaymentPage
-              lang={lang}
-              user={user}
-              bus={selectedBus}
-              searchQuery={searchQuery}
-              seatNumbers={checkoutData.seatNumbers}
-              passengers={checkoutData.passengers}
-              boardingPoint={checkoutData.boardingPoint}
-              droppingPoint={checkoutData.droppingPoint}
-              totalAmount={checkoutData.totalAmount}
-              onBack={() => navigate('seats')}
-              onRequireAuth={() => setAuthModalOpen(true)}
-              onBookingConfirmed={(booking) => {
-                setActiveTicket(booking);
-                refreshNotifications();
-                navigate('ticket');
-              }}
-            />
-          )}
+          {view === 'checkout' &&
+            (selectedBus && checkoutData ? (
+              <PaymentPage
+                lang={lang}
+                user={user}
+                bus={selectedBus}
+                searchQuery={searchQuery}
+                seatNumbers={checkoutData.seatNumbers}
+                passengers={checkoutData.passengers}
+                boardingPoint={checkoutData.boardingPoint}
+                droppingPoint={checkoutData.droppingPoint}
+                totalAmount={checkoutData.totalAmount}
+                onBack={() => navigate('seats')}
+                onRequireAuth={() => setAuthModalOpen(true)}
+                onBookingConfirmed={(booking) => {
+                  setActiveTicket(booking);
+                  try {
+                    sessionStorage.setItem('busgo_active_ticket', JSON.stringify(booking));
+                  } catch {
+                    // Ignore
+                  }
+                  setView('ticket');
+                  window.scrollTo({ top: 0, behavior: 'auto' });
+                  refreshNotifications().catch(() => {});
+                }}
+              />
+            ) : (
+              <div className="max-w-lg mx-auto px-4 py-16 text-center space-y-4">
+                <h2 className="font-display font-bold text-xl text-[#0e1c36] dark:text-white">
+                  Checkout session expired
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => navigate('home')}
+                  className="px-5 py-2.5 rounded-xl bg-[#1b5ff5] hover:bg-[#144ad0] text-white text-sm font-semibold"
+                >
+                  Search Buses
+                </button>
+              </div>
+            ))}
 
-          {view === 'ticket' && activeTicket && (
-            <TicketView
-              lang={lang}
-              booking={activeTicket}
-              onTrackBus={(rk) => {
-                setTrackRouteKey(rk);
-                navigate('track');
-              }}
-              onViewBookings={() => navigate('bookings')}
-            />
-          )}
+          {view === 'ticket' &&
+            (activeTicket ? (
+              <TicketView
+                lang={lang}
+                booking={activeTicket}
+                onTrackBus={(rk) => {
+                  setTrackRouteKey(rk);
+                  navigate('track');
+                }}
+                onViewBookings={() => navigate('bookings')}
+              />
+            ) : (
+              <div className="max-w-lg mx-auto px-4 py-16 text-center space-y-4">
+                <h2 className="font-display font-bold text-xl text-[#0e1c36] dark:text-white">
+                  No active ticket selected
+                </h2>
+                <p className="text-sm text-[#5b687f] dark:text-slate-400">
+                  Open My Bookings to view and download your confirmed demo tickets.
+                </p>
+                <div className="flex items-center justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => navigate('bookings')}
+                    className="px-5 py-2.5 rounded-xl bg-[#1b5ff5] hover:bg-[#144ad0] text-white text-sm font-semibold"
+                  >
+                    My Bookings
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate('home')}
+                    className="px-5 py-2.5 rounded-xl border border-[#dcd2bf] dark:border-[#223252] text-sm font-semibold"
+                  >
+                    Back to Home
+                  </button>
+                </div>
+              </div>
+            ))}
 
           {view === 'bookings' && (
             <MyBookings

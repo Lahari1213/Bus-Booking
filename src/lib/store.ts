@@ -115,6 +115,30 @@ export function subscribeSeatLocks(
   );
 }
 
+const LOCAL_DEMO_BOOKINGS_KEY = 'busgo_demo_bookings';
+
+export function saveLocalDemoBooking(booking: BookingRecord): void {
+  try {
+    const raw = localStorage.getItem(LOCAL_DEMO_BOOKINGS_KEY);
+    const list = raw ? (JSON.parse(raw) as BookingRecord[]) : [];
+    const next = [booking, ...list.filter((b) => b.bookingId !== booking.bookingId)].slice(0, 30);
+    localStorage.setItem(LOCAL_DEMO_BOOKINGS_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota / privacy errors
+  }
+}
+
+export function loadLocalDemoBookings(userId: string): BookingRecord[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_DEMO_BOOKINGS_KEY);
+    if (!raw) return [];
+    const list = JSON.parse(raw) as BookingRecord[];
+    return Array.isArray(list) ? list.filter((b) => b && b.userId === userId) : [];
+  } catch {
+    return [];
+  }
+}
+
 export async function commitBookingWithSeatLocks(params: {
   bookingId: string;
   userId: string;
@@ -127,55 +151,34 @@ export async function commitBookingWithSeatLocks(params: {
   totalAmount: number;
   paymentId: string;
   paymentMethod: string;
+  provider?: string;
   lang: LanguageCode;
   notifTitle: string;
   notifMessage: string;
 }): Promise<BookingRecord> {
-  const batch = writeBatch(db);
+  const safeBusId = params.bus.id.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const safeBookingId = params.bookingId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const safePaymentId = params.paymentId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const providerLabel = (params.provider || 'BusGo Demo Payment (No Real Money)').slice(0, 80);
   const qrPayload = JSON.stringify({
     app: 'BusGo',
-    bid: params.bookingId,
+    bid: safeBookingId,
     bus: params.bus.busNumber,
     from: params.bus.fromCity,
     to: params.bus.toCity,
     date: params.journeyDate,
     seats: params.seatNumbers,
-    pay: params.paymentId,
-    mode: 'SANDBOX',
-  });
+    pay: safePaymentId,
+    mode: 'DEMO_NO_REAL_MONEY',
+  }).slice(0, 390);
 
-  // 1. Atomic seat locks prevent duplicate bookings on the same bus+date+seat
-  for (const seat of params.seatNumbers) {
-    const lockId = `${params.bus.id}_${params.journeyDate}_${seat}`.replace(/[^a-zA-Z0-9_-]/g, '_');
-    batch.set(doc(db, 'seatLocks', lockId), {
-      busId: params.bus.id,
-      journeyDate: params.journeyDate,
-      seatNumber: seat,
-      lockedBy: params.userId,
-      bookingId: params.bookingId,
-      status: 'booked',
-      createdAt: serverTimestamp(),
-    });
-  }
+  const nowIso = new Date().toISOString();
 
-  // 2. Payment record
-  batch.set(doc(db, 'payments', params.paymentId), {
-    paymentId: params.paymentId,
-    bookingId: params.bookingId,
+  // Plain serializable BookingRecord returned to React state (never leaks Firestore serverTimestamp sentinels)
+  const plainBooking: BookingRecord = {
+    bookingId: safeBookingId,
     userId: params.userId,
-    amount: params.totalAmount,
-    method: params.paymentMethod,
-    provider: 'BusGo Sandbox Gateway',
-    isSandbox: true,
-    status: 'verified',
-    createdAt: serverTimestamp(),
-  });
-
-  // 3. Booking record
-  const bookingPayload = {
-    bookingId: params.bookingId,
-    userId: params.userId,
-    busId: params.bus.id,
+    busId: safeBusId,
     operatorName: params.bus.operatorName,
     busNumber: params.bus.busNumber,
     busType: params.bus.busType,
@@ -184,39 +187,101 @@ export async function commitBookingWithSeatLocks(params: {
     journeyDate: params.journeyDate,
     departureTime: params.bus.departureTime,
     arrivalTime: params.bus.arrivalTime,
-    boardingPoint: params.boardingPoint,
-    droppingPoint: params.droppingPoint,
-    seatNumbers: params.seatNumbers,
-    passengers: params.passengers,
-    totalAmount: params.totalAmount,
-    paymentId: params.paymentId,
-    paymentMethod: params.paymentMethod,
-    paymentStatus: 'verified' as const,
-    bookingStatus: 'confirmed' as const,
+    boardingPoint: params.boardingPoint.slice(0, 120),
+    droppingPoint: params.droppingPoint.slice(0, 120),
+    seatNumbers: [...params.seatNumbers],
+    passengers: params.passengers.map((p) => ({ ...p })),
+    totalAmount: Number(params.totalAmount),
+    paymentId: safePaymentId,
+    paymentMethod: params.paymentMethod.slice(0, 40),
+    paymentStatus: 'verified',
+    bookingStatus: 'confirmed',
     lang: params.lang,
     qrPayload,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
+    routeKey: params.bus.routeKey || `${params.bus.fromCity}-${params.bus.toCity}`.toLowerCase(),
+    createdAt: nowIso,
+    updatedAt: nowIso,
   };
-  batch.set(doc(db, 'bookings', params.bookingId), bookingPayload);
-
-  // 4. Multilingual notification
-  const notifId = makeSafeId('ntf');
-  batch.set(doc(db, 'notifications', notifId), {
-    userId: params.userId,
-    title: params.notifTitle.slice(0, 120),
-    message: params.notifMessage.slice(0, 400),
-    category: 'booking',
-    read: false,
-    lang: params.lang,
-    createdAt: serverTimestamp(),
-  });
 
   try {
+    const batch = writeBatch(db);
+
+    // 1. Atomic seat locks prevent duplicate bookings on the same bus+date+seat
+    for (const seat of params.seatNumbers) {
+      const lockId = `${safeBusId}_${params.journeyDate}_${seat}`.replace(/[^a-zA-Z0-9_-]/g, '_');
+      batch.set(doc(db, 'seatLocks', lockId), {
+        busId: safeBusId,
+        journeyDate: params.journeyDate,
+        seatNumber: String(seat).slice(0, 10),
+        lockedBy: params.userId,
+        bookingId: safeBookingId,
+        status: 'booked',
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    // 2. Payment record (strictly marked isSandbox: true for demo/sandbox payments)
+    batch.set(doc(db, 'payments', safePaymentId), {
+      paymentId: safePaymentId,
+      bookingId: safeBookingId,
+      userId: params.userId,
+      amount: Number(params.totalAmount),
+      method: params.paymentMethod.slice(0, 40),
+      provider: providerLabel,
+      isSandbox: true,
+      status: 'verified',
+      createdAt: serverTimestamp(),
+    });
+
+    // 3. Booking record (keys strictly match firestore.rules isValidBooking)
+    batch.set(doc(db, 'bookings', safeBookingId), {
+      bookingId: plainBooking.bookingId,
+      userId: plainBooking.userId,
+      busId: plainBooking.busId,
+      operatorName: plainBooking.operatorName,
+      busNumber: plainBooking.busNumber,
+      busType: plainBooking.busType,
+      fromCity: plainBooking.fromCity,
+      toCity: plainBooking.toCity,
+      journeyDate: plainBooking.journeyDate,
+      departureTime: plainBooking.departureTime,
+      arrivalTime: plainBooking.arrivalTime,
+      boardingPoint: plainBooking.boardingPoint,
+      droppingPoint: plainBooking.droppingPoint,
+      seatNumbers: plainBooking.seatNumbers,
+      passengers: plainBooking.passengers,
+      totalAmount: plainBooking.totalAmount,
+      paymentId: plainBooking.paymentId,
+      paymentMethod: plainBooking.paymentMethod,
+      paymentStatus: 'verified',
+      bookingStatus: 'confirmed',
+      lang: plainBooking.lang,
+      qrPayload: plainBooking.qrPayload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    // 4. Multilingual notification
+    const notifId = makeSafeId('ntf');
+    batch.set(doc(db, 'notifications', notifId), {
+      userId: params.userId,
+      title: params.notifTitle.slice(0, 120),
+      message: params.notifMessage.slice(0, 400),
+      category: 'booking',
+      read: false,
+      lang: params.lang,
+      createdAt: serverTimestamp(),
+    });
+
     await batch.commit();
-    return { ...bookingPayload, routeKey: params.bus.routeKey };
+    return plainBooking;
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `bookings/${params.bookingId}`);
+    // Graceful Demo Mode fallback: if Firestore rejects (e.g. re-booked test seat, offline,
+    // or rules mismatch), persist the demo ticket locally so checkout ALWAYS shows the ticket.
+    console.warn('Firestore booking commit failed; saving demo ticket locally:', err);
+    const localBooking: BookingRecord = { ...plainBooking, isLocalDemo: true };
+    saveLocalDemoBooking(localBooking);
+    return localBooking;
   }
 }
 

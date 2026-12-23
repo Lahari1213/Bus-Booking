@@ -41,11 +41,14 @@ export interface BusItem {
   routeKey: string;
 }
 
+export type TravelPreference = 'ac' | 'sleeper' | 'seater' | 'luxury' | 'women-friendly';
+
 export interface SearchQuery {
   from: string;
   to: string;
   date: string;
   passengers: number;
+  preferences?: TravelPreference[];
 }
 
 export interface PassengerDetail {
@@ -80,6 +83,7 @@ export interface BookingRecord {
   lang: LanguageCode;
   qrPayload: string;
   routeKey?: string;
+  isLocalDemo?: boolean;
   createdAt: unknown;
   updatedAt: unknown;
 }

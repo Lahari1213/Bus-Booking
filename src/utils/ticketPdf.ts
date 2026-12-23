@@ -191,17 +191,29 @@ function renderCoachIllustrationDataUrl(
 
 export async function downloadTicketPdf(booking: BookingRecord, lang: LanguageCode): Promise<void> {
   const t = getDict(lang);
-  const brand = getBusBrand(booking.operatorName);
+  const safeOperator = booking.operatorName || 'Royal Express';
+  const safeFrom = booking.fromCity || 'Tirupati';
+  const safeTo = booking.toCity || 'Bengaluru';
+  const safeSeats = Array.isArray(booking.seatNumbers) ? booking.seatNumbers : [];
+  const safePassengers = Array.isArray(booking.passengers) ? booking.passengers : [];
+  const safePaymentMethod = (booking.paymentMethod || 'demo').toUpperCase();
+  const safeQrPayload = booking.qrPayload || `BusGo:${booking.bookingId || 'DEMO'}`;
+  const brand = getBusBrand(safeOperator);
   const [pr, pg, pb] = hexToRgb(brand.primaryColor);
   const [sr, sg, sb] = hexToRgb(brand.secondaryColor);
   const [tr, tg, tb] = hexToRgb(brand.textOnPrimary);
 
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-  const qrDataUrl = await generateQrDataUrl(booking.qrPayload);
+  let qrDataUrl = '';
+  try {
+    qrDataUrl = await generateQrDataUrl(safeQrPayload);
+  } catch {
+    qrDataUrl = '';
+  }
 
   // Load actual operator-matched exterior photo (or render matched coach illustration cleanly)
   const photoAsset = brand.exteriorPhoto ? await loadPhotoDataUrl(brand.exteriorPhoto) : null;
-  const busVisual = photoAsset || renderCoachIllustrationDataUrl(brand, booking.busNumber);
+  const busVisual = photoAsset || renderCoachIllustrationDataUrl(brand, booking.busNumber || 'DEMO');
 
   // Branded Header band
   doc.setFillColor(pr, pg, pb);
@@ -226,18 +238,18 @@ export async function downloadTicketPdf(booking: BookingRecord, lang: LanguageCo
 
   doc.setFontSize(9);
   doc.text(`Booking ID / PNR: ${booking.bookingId}`, 124, 16);
-  doc.text('Status: CONFIRMED (SANDBOX TEST)', 124, 24);
+  doc.text('DEMO PAYMENT - NO REAL MONEY DEDUCTED', 124, 24);
 
   // Route headline
   doc.setTextColor(14, 28, 54);
   doc.setFontSize(17);
   doc.setFont('helvetica', 'bold');
-  doc.text(`${booking.fromCity}  ->  ${booking.toCity}`, 14, 51);
+  doc.text(`${safeFrom}  ->  ${safeTo}`, 14, 51);
   doc.setFontSize(9.5);
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(71, 85, 105);
   doc.text(
-    `${cityLabel(booking.fromCity, lang)} to ${cityLabel(booking.toCity, lang)} · Journey Date: ${booking.journeyDate} · ${booking.busType}`,
+    `${cityLabel(safeFrom, lang)} to ${cityLabel(safeTo, lang)} · Journey Date: ${booking.journeyDate || '-'} · ${booking.busType || ''}`,
     14,
     57.5
   );
@@ -291,14 +303,14 @@ export async function downloadTicketPdf(booking: BookingRecord, lang: LanguageCo
   doc.line(14, contentTop, 196, contentTop);
 
   const fields: [string, string, number, number][] = [
-    [t.ticket.departure, booking.departureTime, 14, contentTop + 9],
-    [t.ticket.arrival, booking.arrivalTime, 62, contentTop + 9],
-    [t.ticket.seats, booking.seatNumbers.join(', '), 112, contentTop + 9],
-    [t.ticket.totalPaid, `INR ${booking.totalAmount.toFixed(2)}`, 158, contentTop + 9],
-    [t.ticket.boarding, booking.boardingPoint, 14, contentTop + 24],
-    [t.ticket.dropping, booking.droppingPoint, 112, contentTop + 24],
-    [t.ticket.paymentStatus, 'VERIFIED (SANDBOX TEST)', 14, contentTop + 39],
-    ['Payment Ref', booking.paymentId, 112, contentTop + 39],
+    [t.ticket.departure, booking.departureTime || '--:--', 14, contentTop + 9],
+    [t.ticket.arrival, booking.arrivalTime || '--:--', 62, contentTop + 9],
+    [t.ticket.seats, safeSeats.join(', ') || '-', 112, contentTop + 9],
+    [t.ticket.totalPaid, `INR ${Number(booking.totalAmount || 0).toFixed(2)}`, 158, contentTop + 9],
+    [t.ticket.boarding, booking.boardingPoint || `${safeFrom} Main Stand`, 14, contentTop + 24],
+    [t.ticket.dropping, booking.droppingPoint || `${safeTo} Main Stand`, 112, contentTop + 24],
+    [t.ticket.paymentStatus, 'DEMO (NO REAL MONEY)', 14, contentTop + 39],
+    ['Payment Ref', booking.paymentId || 'DEMO', 112, contentTop + 39],
   ];
 
   fields.forEach(([label, val, x, y]) => {
@@ -323,12 +335,12 @@ export async function downloadTicketPdf(booking: BookingRecord, lang: LanguageCo
   doc.text('Passenger Details', 14, paxTop + 9);
 
   let py = paxTop + 17;
-  booking.passengers.forEach((p, idx) => {
+  safePassengers.forEach((p, idx) => {
     doc.setFontSize(9.5);
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(30, 41, 59);
     doc.text(
-      `${idx + 1}. ${p.name}   |   Seat ${p.seatNumber}   |   Age ${p.age}   |   ${p.gender}   |   ${p.phone}`,
+      `${idx + 1}. ${p.name || 'Passenger'}   |   Seat ${p.seatNumber || '-'}   |   Age ${p.age || '-'}   |   ${p.gender || '-'}   |   ${p.phone || '-'}`,
       14,
       py
     );
@@ -340,7 +352,9 @@ export async function downloadTicketPdf(booking: BookingRecord, lang: LanguageCo
   doc.setFillColor(251, 247, 239);
   doc.setDrawColor(215, 205, 186);
   doc.roundedRect(14, qrTop, 182, 52, 3, 3, 'FD');
-  doc.addImage(qrDataUrl, 'PNG', 20, qrTop + 4, 44, 44);
+  if (qrDataUrl) {
+    doc.addImage(qrDataUrl, 'PNG', 20, qrTop + 4, 44, 44);
+  }
   doc.setFontSize(12);
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(14, 28, 54);
@@ -349,7 +363,7 @@ export async function downloadTicketPdf(booking: BookingRecord, lang: LanguageCo
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(71, 85, 105);
   doc.text(`Booking ID / PNR: ${booking.bookingId}`, 72, qrTop + 23);
-  doc.text(`Payment Method: ${booking.paymentMethod.toUpperCase()} (Sandbox Gateway)`, 72, qrTop + 30);
+  doc.text(`Payment Method: ${safePaymentMethod} (Demo - No Real Money)`, 72, qrTop + 30);
   doc.text('Please carry a valid government photo ID during boarding.', 72, qrTop + 37);
   doc.text('BusGo Support: support@busgo.example  |  1800-000-0000 (Demo)', 72, qrTop + 44);
 
@@ -357,7 +371,7 @@ export async function downloadTicketPdf(booking: BookingRecord, lang: LanguageCo
   doc.setFontSize(8);
   doc.setTextColor(120, 113, 108);
   doc.text(
-    `Generated by BusGo – Smart Bus Booking System · ${brand.name} (Illustrative Demo Operator · Sandbox Test Ticket)`,
+    `Generated by BusGo · ${brand.name} · Demo Payment - No Real Money Deducted`,
     14,
     284
   );
